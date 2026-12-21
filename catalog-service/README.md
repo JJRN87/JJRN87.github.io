@@ -37,6 +37,15 @@ Pasados 30 días desde la consulta oficial, deja de usar ese catálogo para most
 
 ## Mantenimiento
 
+Se admiten los dos formatos oficiales conocidos. Si el CSV contiene ESTATUS y
+RESTRICCIONES DE PARKING, todos los registros de la instalación deben estar
+operativos y sin restricciones declaradas de aparcamiento.
+
+El trabajo diario realiza hasta tres intentos. Si falla la comunicación y la copia
+verificada tiene menos de 72 horas, Actions muestra un aviso y conserva su fecha
+real. A partir de 72 horas el trabajo falla. Un formato desconocido, una copia
+corrupta o un fallo de calidad detienen la publicación de inmediato.
+
 Revisar los fallos en Actions y ejecutar manualmente «Actualizar catálogo RIPREE» tras corregirlos.
 Una caída superior al 25 % o un catálogo menor de 1.000 instalaciones requiere investigar
 la fuente y el normalizador; no desactivar estas barreras para forzar una publicación.

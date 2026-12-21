@@ -27,7 +27,7 @@ jobs:
       - name: Comprobar normalizador
         run: python3 -m unittest discover -s catalog-service -p 'test_*.py' -v
       - name: Consultar fuente oficial y validar catálogo
-        run: python3 catalog-service/ripree_catalog.py --output catalog/ripree/v1
+        run: python3 catalog-service/ripree_catalog.py --output catalog/ripree/v1 --allow-recent-on-outage
       - name: Publicar actualización validada
         run: |
           git config user.name 'github-actions[bot]'

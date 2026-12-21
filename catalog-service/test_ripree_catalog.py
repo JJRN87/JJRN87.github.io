@@ -241,6 +241,23 @@ class PublicationTests(unittest.TestCase):
     def publish(self, source=None, retrieved=RETRIEVED, published=PUBLISHED):
         return catalog.publish(source or self.source1000, self.output, retrieved, published)
 
+    def test_outage_grace_never_republishes_or_hides_invalid_data(self):
+        argv = ["--output", str(self.output), "--allow-recent-on-outage"]
+        with mock.patch.object(catalog, "download_official", side_effect=catalog.TemporaryDownloadError("timeout")), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(catalog.main(argv), 1)
+            manifest, _ = self.publish()
+            self.assertEqual(catalog.main(argv[:-1]), 1)
+            self.assertEqual(catalog.main(argv), 0)
+            self.assertIn("::warning::", log.getvalue())
+            self.assertEqual(catalog.read_previous(self.output), manifest)
+            with mock.patch.object(catalog, "utc_now", return_value=NOW + dt.timedelta(days=2)):
+                self.assertEqual(catalog.main(argv), 1)
+            with mock.patch.object(catalog, "download_official", return_value=(b"invalid", NOW)):
+                self.assertEqual(catalog.main(argv), 1)
+            (self.output / manifest["file"]).write_bytes(b"bad")
+            self.assertEqual(catalog.main(argv), 1)
+
     def test_manifest_contract_and_content_integrity(self):
         manifest, quality = self.publish()
         self.assertEqual(set(manifest), catalog.MANIFEST_KEYS)

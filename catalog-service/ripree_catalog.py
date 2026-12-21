@@ -75,6 +75,10 @@ class CatalogError(ValueError):
     """An input or publication guard rejected this update."""
 
 
+class TemporaryDownloadError(CatalogError):
+    """Only transport failures may reuse a recently validated publication."""
+
+
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise CatalogError(message)
@@ -526,13 +530,17 @@ def download_official(attempts: int = 3, timeout: int = 300) -> tuple[bytes, dt.
                     require(len(result) == int(declared), "Truncated official response")
                 return bytes(result), utc_now()
         except urllib.error.HTTPError as error:
-            if error.code not in (429, 500, 502, 503, 504) or attempt + 1 == attempts:
+            error.close()
+            if error.code not in (429, 500, 502, 503, 504):
                 raise CatalogError(f"Official service returned HTTP {error.code}") from error
+            if attempt + 1 == attempts:
+                raise TemporaryDownloadError(f"Official service returned HTTP {error.code}") from error
         except (OSError, http.client.IncompleteRead) as error:
-            reason = type(getattr(error, "reason", error)).__name__
+            cause = getattr(error, "reason", error)
+            reason = type(cause if isinstance(cause, Exception) else error).__name__
             print(f"Download attempt {attempt + 1}/{attempts} failed ({reason})", file=sys.stderr)
             if attempt + 1 == attempts:
-                raise CatalogError("Official download failed: " + reason) from error
+                raise TemporaryDownloadError("Official download failed: " + reason) from error
         if attempt + 1 < attempts:
             time.sleep(10 * 2**attempt)
     raise CatalogError("Official download failed")
@@ -543,6 +551,8 @@ def main(argv=None) -> int:
     parser.add_argument("--output", required=True, type=Path, help="Local publication directory; no upload is performed")
     parser.add_argument("--source", type=Path, help="Optional previously downloaded official CSV")
     parser.add_argument("--retrieved-at", help="Actual ISO retrieval timestamp; mandatory for --source")
+    parser.add_argument("--allow-recent-on-outage", action="store_true",
+                        help="Warn on connection failure only if a verified catalog is under 72 hours old")
     args = parser.parse_args(argv)
     if args.source is not None and not args.retrieved_at:
         parser.error("--source requires its actual --retrieved-at timestamp")
@@ -554,7 +564,14 @@ def main(argv=None) -> int:
                 data = read_bounded(stream, MAX_SOURCE_BYTES)
             retrieved = instant(args.retrieved_at)
         else:
-            data, retrieved = download_official()
+            try:
+                data, retrieved = download_official()
+            except TemporaryDownloadError as error:
+                previous = read_previous(args.output) if args.allow_recent_on_outage else None
+                if not previous or not dt.timedelta(0) <= utc_now() - instant(previous["retrievedFromOfficialAt"]) < dt.timedelta(hours=72):
+                    raise
+                print(f"::warning::{error}. Keeping verified RIPREE data from {previous['retrievedFromOfficialAt']}. No update published.")
+                return 0
         manifest, quality = publish(data, args.output, retrieved)
         print(json.dumps({"manifest": manifest, "quality": quality}, ensure_ascii=True, indent=2))
         return 0
