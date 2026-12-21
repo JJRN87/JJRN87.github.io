@@ -13,6 +13,7 @@ import csv
 import datetime as dt
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import math
@@ -52,6 +53,7 @@ HEADERS = (
     "FORMATO", "POTENCIA MAXIMA", "VOLTAJE", "INTENSIDAD",
     "FECHA DE ULTIMA MODIFICACION",
 )
+STATUS_HEADERS = HEADERS + ("ESTATUS", "RESTRICCIONES DE PARKING")
 MANIFEST_KEYS = {
     "schema", "source", "retrievedFromOfficialAt", "publishedAt", "sha256",
     "file", "compressedBytes", "uncompressedBytes", "stationCount", "sourceSha256",
@@ -192,7 +194,7 @@ def read_csv(data: bytes) -> list[dict[str, str]]:
             # Accept its CSV dialect, but reject any shifted/missing/extra columns.
             reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=";", strict=False)
             names = reader.fieldnames or []
-            require(len(names) == len(HEADERS) and set(names) == set(HEADERS),
+            require(len(names) == len(set(names)) and set(names) in (set(HEADERS), set(STATUS_HEADERS)),
                     "Official CSV columns changed; review the source schema")
             rows = []
             for raw in reader:
@@ -231,6 +233,12 @@ def normalize(data: bytes, retrieved_at: dt.datetime) -> tuple[dict, dict]:
     stations = []
     incomplete_dates = 0
     for identifier, group in sorted(sites.items()):
+        if any(row.get("ESTATUS", "OPERATIVO").upper() != "OPERATIVO" for row in group):
+            excluded["unconfirmed_status"] += 1
+            continue
+        if any(row.get("RESTRICCIONES DE PARKING") for row in group):
+            excluded["parking_restrictions"] += 1
+            continue
         schedules = {parse_schedule(row) for row in group}
         if None in schedules:
             excluded["unknown_or_invalid_hours"] += 1
@@ -487,7 +495,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise CatalogError("Official endpoint redirected; review its URL before fetching")
 
 
-def download_official(attempts: int = 2, timeout: int = 300) -> tuple[bytes, dt.datetime]:
+def download_official(attempts: int = 3, timeout: int = 300) -> tuple[bytes, dt.datetime]:
     # The 44 MB national export exceeded two minutes on the first hosted run.
     require(1 <= attempts <= 3 and 1 <= timeout <= 300, "Invalid download retry/timeout limits")
     opener = urllib.request.build_opener(NoRedirect())
@@ -520,11 +528,13 @@ def download_official(attempts: int = 2, timeout: int = 300) -> tuple[bytes, dt.
         except urllib.error.HTTPError as error:
             if error.code not in (429, 500, 502, 503, 504) or attempt + 1 == attempts:
                 raise CatalogError(f"Official service returned HTTP {error.code}") from error
-        except (urllib.error.URLError, TimeoutError, OSError) as error:
+        except (OSError, http.client.IncompleteRead) as error:
+            reason = type(getattr(error, "reason", error)).__name__
+            print(f"Download attempt {attempt + 1}/{attempts} failed ({reason})", file=sys.stderr)
             if attempt + 1 == attempts:
-                raise CatalogError("Official download failed: " + type(error).__name__) from error
+                raise CatalogError("Official download failed: " + reason) from error
         if attempt + 1 < attempts:
-            time.sleep(2 * (attempt + 1))
+            time.sleep(10 * 2**attempt)
     raise CatalogError("Official download failed")
 
 

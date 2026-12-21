@@ -36,9 +36,9 @@ def row(identifier="TEST1", **changes):
     return result
 
 
-def csv_bytes(rows, encoding="utf-16"):
+def csv_bytes(rows, encoding="utf-16", fieldnames=catalog.HEADERS):
     stream = io.StringIO(newline="")
-    writer = csv.DictWriter(stream, fieldnames=catalog.HEADERS, delimiter=";", lineterminator="\r\n")
+    writer = csv.DictWriter(stream, fieldnames=fieldnames, delimiter=";", lineterminator="\r\n")
     writer.writeheader()
     writer.writerows(rows)
     return stream.getvalue().encode(encoding)
@@ -96,6 +96,23 @@ class ScheduleTests(unittest.TestCase):
 
 
 class NormalizationTests(unittest.TestCase):
+    def test_operational_status_and_parking_apply_to_entire_site(self):
+        data = csv_bytes([
+            row("OK", ESTATUS=" operativo "),
+            row("MIX", ESTATUS="OPERATIVO"),
+            row("MIX", ESTATUS="INACTIVO", **{"ID. CONECTOR": "2"}),
+            row("UNKNOWN", ESTATUS=""),
+            row("LIMIT", ESTATUS="OPERATIVO", **{"RESTRICCIONES DE PARKING": "Residentes"}),
+        ], fieldnames=catalog.STATUS_HEADERS[::-1])
+        payload, quality = catalog.normalize(data, catalog.instant(RETRIEVED))
+        self.assertEqual([s["id"] for s in payload["stations"]], ["OK"])
+        self.assertEqual(quality["excluded"], {"unconfirmed_status": 2, "parking_restrictions": 1})
+
+    def test_partial_or_duplicate_schema_rejected(self):
+        for fields in (catalog.STATUS_HEADERS[:-1], catalog.STATUS_HEADERS + ("ESTATUS",)):
+            with self.assertRaises(catalog.CatalogError):
+                catalog.read_csv(csv_bytes([row()], fieldnames=fields))
+
     def test_explicit_restrictions_and_public_controls(self):
         restricted = (
             "(Acceso Restringido) General Química", "Telpark - Hosp. Ramon y Cajal residentes",
@@ -401,7 +418,7 @@ class DownloadTests(unittest.TestCase):
         with mock.patch.object(catalog.urllib.request, "build_opener", return_value=opener), \
                 mock.patch.object(catalog.time, "sleep"), self.assertRaises(catalog.CatalogError):
             catalog.download_official()
-        self.assertEqual(opener.open.call_count, 2)
+        self.assertEqual(opener.open.call_count, 3)
 
     def test_304_is_not_a_fresh_retrieval(self):
         opener = mock.Mock()

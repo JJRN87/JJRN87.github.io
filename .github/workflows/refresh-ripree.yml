@@ -20,7 +20,7 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Obtener código
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
